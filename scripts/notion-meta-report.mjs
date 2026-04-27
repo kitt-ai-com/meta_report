@@ -39,8 +39,18 @@ function aggregate(rows) {
   return { spend, impressions, clicks, ctr, cpc, purchases, value, roas };
 }
 
+function loadTokens() {
+  const multi = process.env.META_ACCESS_TOKENS;
+  if (multi) {
+    return multi.split(",").map((s) => s.trim()).filter(Boolean);
+  }
+  const single = process.env.META_ACCESS_TOKEN;
+  if (single) return [single];
+  throw new Error("Missing required env: META_ACCESS_TOKENS or META_ACCESS_TOKEN");
+}
+
 async function main() {
-  const ACCESS_TOKEN = requireEnv("META_ACCESS_TOKEN");
+  const TOKENS = loadTokens();
   const APP_SECRET = requireEnv("META_APP_SECRET");
   const NOTION_TOKEN = requireEnv("NOTION_TOKEN");
   const NOTION_PARENT = requireEnv("NOTION_PARENT_ID"); // database_id 또는 page_id
@@ -53,21 +63,38 @@ async function main() {
     ? `[주간] 메타광고 리포트 ${dateStr}`
     : `[일간] 메타광고 리포트 ${dateStr}`;
 
-  console.log(`[report] type=${REPORT_TYPE} datePreset=${datePreset}`);
+  console.log(`[report] type=${REPORT_TYPE} datePreset=${datePreset} tokens=${TOKENS.length}`);
 
-  const accounts = await listAdAccounts({ accessToken: ACCESS_TOKEN, appSecret: APP_SECRET });
-  const filtered = accounts.filter((a) => !isExcluded(a.name));
-  console.log(`[report] accounts total=${accounts.length} kept=${filtered.length} excluded=${accounts.length - filtered.length}`);
+  // 토큰별로 광고 계정 조회 → account_id로 dedupe (어느 토큰으로 insights 호출할지 매핑)
+  const accountMap = new Map(); // accountId → { account, accessToken }
+  for (let i = 0; i < TOKENS.length; i++) {
+    const token = TOKENS[i];
+    try {
+      const list = await listAdAccounts({ accessToken: token, appSecret: APP_SECRET });
+      for (const acc of list) {
+        if (!accountMap.has(acc.id)) {
+          accountMap.set(acc.id, { account: acc, accessToken: token });
+        }
+      }
+      console.log(`[report] token #${i + 1}: ${list.length} accounts visible`);
+    } catch (e) {
+      console.error(`[report] token #${i + 1} listAdAccounts FAILED: ${e.message}`);
+    }
+  }
+
+  const allAccounts = [...accountMap.values()];
+  const kept = allAccounts.filter(({ account }) => !isExcluded(account.name));
+  console.log(`[report] accounts total=${allAccounts.length} kept=${kept.length} excluded=${allAccounts.length - kept.length}`);
 
   const sections = [];
   const summaryRows = [];
   let grand = { spend: 0, impressions: 0, clicks: 0, purchases: 0, value: 0 };
 
-  for (const acc of filtered) {
+  for (const { account: acc, accessToken } of kept) {
     console.log(`[report] fetching insights for ${acc.name} (${acc.id})`);
     let rows = [];
     try {
-      rows = await accountInsights(acc.id, datePreset, { accessToken: ACCESS_TOKEN, appSecret: APP_SECRET });
+      rows = await accountInsights(acc.id, datePreset, { accessToken, appSecret: APP_SECRET });
     } catch (e) {
       console.error(`[report] FAILED ${acc.name}: ${e.message}`);
       sections.push(block.heading3(`${acc.name} (조회 실패)`));

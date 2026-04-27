@@ -16,7 +16,8 @@
 
 | 변수 | 설명 |
 |---|---|
-| `META_ACCESS_TOKEN` | Meta long-lived user token (ads_read 필요) |
+| `META_ACCESS_TOKENS` | 비즈니스 포트폴리오별 시스템 사용자 토큰 (콤마 구분, 권장) |
+| `META_ACCESS_TOKEN` | 단일 토큰 (위 변수 없을 때 fallback) |
 | `META_APP_SECRET` | appsecret_proof 계산용 |
 | `META_API_VERSION` | 기본 `v21.0` |
 | `NOTION_TOKEN` | Notion integration token (`ntn_...`) |
